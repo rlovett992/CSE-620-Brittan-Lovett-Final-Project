@@ -249,7 +249,12 @@ def main():
     print(f'Instance seed: {args.instance_seed}')
     root = Path(args.out)
     root.mkdir(parents=True, exist_ok=True)
-    destination = root / args.run_type
+    category = root / args.run_type
+    if category.is_symlink() or (category.exists() and not category.is_dir()):
+        parser.error(f'Unsafe results category: {category}')
+    category.mkdir(exist_ok=True)
+    experiment_type = f"exact_{args.risk_model}" if args.exact else args.risk_model
+    destination = category / experiment_type
     if destination.is_symlink() or (destination.exists() and (not destination.is_dir())):
         parser.error(f'Unsafe results destination: {destination}')
     with tempfile.TemporaryDirectory(prefix='.motsp-', dir=root) as temporary:
@@ -277,6 +282,7 @@ def run_experiment(args, out, run_stream):
     reference = np.array([1.1, 1.1])
     rows = []
     all_runs = []
+    route_runs = []
     methods = {'weighted_sa': anneal, 'nsga2': nsga, 'random_weight_sa': lambda matrices, b, r: anneal(matrices, b, r, True)}
     streams = iter(run_stream.spawn(args.runs * len(methods)))
     for run in range(args.runs):
@@ -286,6 +292,7 @@ def run_experiment(args, out, run_stream):
             routes, objectives = algorithm(matrices, args.budget, np.random.default_rng(run_seed))
             elapsed = time.perf_counter() - start
             all_runs.append((run, name, objectives / scale))
+            route_runs.append((name, routes, objectives))
             save_routes(out / f'{name}_{run}.csv', routes, objectives)
             rows.append(dict(run=run, method=name, run_seed=run_seed, evaluations=args.budget, seconds=elapsed, hypervolume=hv(objectives / scale, reference), front_size=len(objectives)))
     pooled = np.concatenate([objectives for _, _, objectives in all_runs])
@@ -335,5 +342,100 @@ def run_experiment(args, out, run_stream):
     plt.tight_layout()
     plt.savefig(out / 'pareto.png', dpi=180)
     plt.close()
+    save_visualizations(out, coordinates, matrices, rows, exact_rows, all_runs, route_runs, scale, target, args.exact)
+
+def save_visualizations(out, coordinates, matrices, rows, exact_rows, all_runs, route_runs, scale, target, exact):
+    """Create report-ready figures without additional objective evaluations."""
+    names = list(dict.fromkeys(row['method'] for row in rows))
+    labels = {'weighted_sa': 'Weighted-sum SA', 'nsga2': 'NSGA-II',
+              'random_weight_sa': 'Random-weight SA'}
+
+    def finish(fig, filename):
+        fig.tight_layout()
+        fig.savefig(out / filename, dpi=180, bbox_inches='tight')
+        plt.close(fig)
+
+    def metric_plot(data, key, filename, title, ylabel, multiplier=1):
+        fig, ax = plt.subplots(figsize=(7, 4))
+        for i, name in enumerate(names):
+            values = np.array([row[key] for row in data if row['method'] == name]) * multiplier
+            ax.bar(i, values.mean(), yerr=values.std(ddof=1) if len(values) > 1 else 0,
+                   alpha=.55, capsize=5)
+            ax.scatter(np.full(len(values), i), values, s=18, zorder=3)
+        ax.set_xticks(range(len(names)), [labels[n] for n in names])
+        ax.set(title=title, ylabel=ylabel)
+        ax.grid(axis='y', alpha=.2)
+        finish(fig, filename)
+
+    for key, title, ylabel in [('hypervolume', 'Hypervolume (higher is better)', 'Normalized hypervolume'),
+                               ('igd_plus', 'IGD+ (lower is better)', 'Normalized IGD+'),
+                               ('seconds', 'Algorithm runtime', 'Seconds'),
+                               ('front_size', 'Nondominated objective vectors per run', 'Count')]:
+        metric_plot(rows, key, ('runtime' if key == 'seconds' else key) + '.png', title, ylabel)
+
+    fig, axes = plt.subplots(1, len(names), figsize=(12, 4), sharex=True, sharey=True)
+    for ax, name in zip(axes, names):
+        values = np.concatenate([v for _, method, v in all_runs if method == name]) * scale
+        ax.scatter(*values.T, s=12, alpha=.6, label='Run archives')
+        if exact:
+            ax.scatter(*(target * scale).T, marker='x', s=24, label='Exact front')
+            ax.legend(fontsize=8)
+        ax.set(title=labels[name], xlabel='Distance')
+    axes[0].set_ylabel('Risk (additive score)')
+    finish(fig, 'pareto_individual.png')
+
+    fig, ax = plt.subplots(figsize=(6, 6))
+    ax.scatter(*coordinates.T)
+    if len(coordinates) <= 50:
+        for i, (x, y) in enumerate(coordinates):
+            ax.annotate(str(i), (x, y), xytext=(3, 3), textcoords='offset points', fontsize=8)
+    ax.set(title='Synthetic city layout', xlabel='X', ylabel='Y', aspect='equal')
+    finish(fig, 'city_map.png')
+
+    for name, matrix in zip(('distance', 'risk'), matrices):
+        fig, ax = plt.subplots(figsize=(6, 5))
+        image = ax.imshow(matrix, interpolation='nearest')
+        fig.colorbar(image, ax=ax, label=name.capitalize())
+        ax.set(title=f'{name.capitalize()} matrix', xlabel='City ID', ylabel='City ID')
+        finish(fig, f'{name}_heatmap.png')
+
+    upper = np.triu_indices(len(coordinates), 1)
+    d, r = matrices[0][upper], matrices[1][upper]
+    fig, ax = plt.subplots(figsize=(7, 5))
+    ax.scatter(d, r, s=10, alpha=.4)
+    ax.set(title=f'Edge distance vs risk (Pearson r = {np.corrcoef(d, r)[0, 1]:.3f})',
+           xlabel='Edge distance', ylabel='Edge risk')
+    finish(fig, 'distance_risk_correlation.png')
+
+    for mode, title in [('best_distance', 'Shortest archived routes'), ('best_risk', 'Lowest-risk archived routes'),
+                        ('balanced', 'Equal-weight normalized compromise routes')]:
+        fig, axes = plt.subplots(1, len(names), figsize=(13, 4), sharex=True, sharey=True)
+        fig.suptitle(title)
+        for ax, name in zip(axes, names):
+            routes = np.concatenate([r for method, r, v in route_runs if method == name])
+            values = np.concatenate([v for method, r, v in route_runs if method == name])
+            scores = values[:, 0] if mode == 'best_distance' else values[:, 1] if mode == 'best_risk' else (values / scale).mean(axis=1)
+            i = np.argmin(scores)
+            route = routes[i]
+            closed = coordinates[np.r_[route, route[0]]]
+            ax.plot(*closed.T, '-o', markersize=3, linewidth=1)
+            ax.set(title=f'{labels[name]}\nDistance {values[i, 0]:.2f} | Risk {values[i, 1]:.3f}', aspect='equal', xlabel='X')
+        axes[0].set_ylabel('Y')
+        finish(fig, f'{mode}_routes.png')
+
+    if exact_rows:
+        metric_plot(exact_rows, 'hypervolume_ratio', 'hypervolume_ratio.png', 'Exact hypervolume recovered', 'Percent', 100)
+        metric_plot(exact_rows, 'recovery_rate', 'pareto_recovery.png', 'Exact Pareto objective vectors recovered', 'Percent', 100)
+        fig, axes = plt.subplots(1, 2, figsize=(11, 4))
+        for ax, key, title in zip(axes, ('distance_gap', 'risk_gap'), ('Distance gap', 'Risk gap')):
+            for i, name in enumerate(names):
+                values = [row[key] for row in exact_rows if row['method'] == name]
+                ax.bar(i, np.mean(values), alpha=.55)
+                ax.scatter(np.full(len(values), i), values, s=18)
+            ax.set_xticks(range(len(names)), [labels[n] for n in names], rotation=15)
+            ax.set(title=title, ylabel='Absolute gap from optimum')
+        finish(fig, 'optimality_gaps.png')
+
+
 if __name__ == '__main__':
     main()
