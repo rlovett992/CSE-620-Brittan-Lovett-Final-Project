@@ -61,7 +61,7 @@ class ValidationTests(unittest.TestCase):
     def test_budgets_and_quality(self):
         _, exact, _ = main.exact_pareto(self.m)
         reference = np.array([1000, 10])
-        for algorithm in (main.mosa, main.nsga, main.anneal, lambda m,b,r: main.anneal(m,b,r,True)):
+        for algorithm in (main.mosa, main.nsga, main.original_nsga, main.anneal, lambda m,b,r: main.anneal(m,b,r,True)):
             for budget in (2, 83, 200):
                 with patch('main.evaluate', wraps=main.evaluate) as evaluate:
                     routes, values = algorithm(self.m, budget, np.random.default_rng(42))
@@ -71,8 +71,16 @@ class ValidationTests(unittest.TestCase):
                     np.testing.assert_array_equal(np.sort(route), np.arange(6))
                     np.testing.assert_array_equal(main.evaluate(route,self.m), value)
 
+    def test_sharing_fitness(self):
+        values = np.array([[1, 3], [1, 3], [3, 1], [4, 4]])
+        fitness = main.sharing_fitness(values)
+        self.assertEqual(fitness[0], fitness[1])
+        self.assertGreater(fitness[2], fitness[0])
+        self.assertGreater(fitness[0], fitness[3])
+        self.assertTrue(np.isfinite(main.sharing_fitness(np.ones((5, 2)))).all())
+
     def test_convergence(self):
-        for algorithm in (main.nsga, main.anneal, main.mosa,
+        for algorithm in (main.nsga, main.original_nsga, main.anneal, main.mosa,
                           lambda m,b,r,tracker=None: main.anneal(m,b,r,True,tracker)):
             tracker = main.ConvergenceTracker(83, 12)
             routes, values = algorithm(self.m, 83, np.random.default_rng(42), tracker=tracker)

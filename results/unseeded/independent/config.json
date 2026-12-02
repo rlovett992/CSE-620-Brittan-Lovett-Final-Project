@@ -1,13 +1,13 @@
 {
-    "cities": 30,
-    "budget": 4000,
-    "runs": 3,
-    "seed": 2986724169920906171,
-    "instance_seed": 11733801061136753653,
+    "cities": 50,
+    "budget": 10000,
+    "runs": 10,
+    "seed": 1413476088716867871,
+    "instance_seed": 9827361757312630142,
     "out": "results",
     "exact": false,
     "exact_limit": 10,
     "risk_model": "independent",
-    "checkpoints": 101,
+    "checkpoints": 51,
     "run_type": "unseeded"
 }

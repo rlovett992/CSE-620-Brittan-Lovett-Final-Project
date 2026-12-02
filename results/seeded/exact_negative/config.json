@@ -8,5 +8,6 @@
     "exact": true,
     "exact_limit": 10,
     "risk_model": "negative",
+    "checkpoints": 51,
     "run_type": "seeded"
 }

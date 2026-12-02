@@ -164,6 +164,52 @@ def nsga(matrices, budget, rng, population_size=80, tracker=None):
         population, objectives = (population[keep], objectives[keep])
     return (archive_routes, archive_objectives)
 
+def sharing_fitness(objectives, sigma=0.2, alpha=1.0):
+    """Assign rank-ordered shared fitness in normalized objective space."""
+    span = np.maximum(np.ptp(objectives, axis=0), 1e-12)
+    normalized = (objectives - objectives.min(axis=0)) / span
+    fitness = np.zeros(len(objectives))
+    base = float(len(objectives))
+    for front in fronts(objectives):
+        points = normalized[front]
+        distances = np.linalg.norm(points[:, None] - points[None, :], axis=2)
+        niche = np.maximum(0, 1 - (distances / sigma) ** alpha).sum(axis=1)
+        fitness[front] = base / niche
+        base = 0.99 * fitness[front].min()
+    return fitness
+
+
+def original_nsga(matrices, budget, rng, population_size=80, tracker=None):
+    """NSGA-style generational GA with fitness sharing and roulette selection.
+
+    The external archive is for reporting only, not reproductive selection.
+    """
+    city_count = matrices.shape[1]
+    population_size = min(population_size, budget)
+    population = np.array([rng.permutation(city_count) for _ in range(population_size)])
+    objectives = np.array([tracked_evaluate(route, matrices, tracker) for route in population])
+    archive_routes, archive_values = archive(population, objectives)
+    used = population_size
+    while used < budget:
+        fitness = sharing_fitness(objectives)
+        probabilities = fitness / fitness.sum()
+        count = min(population_size, budget - used)
+        parents = rng.choice(len(population), size=(count, 2), p=probabilities)
+        children = []
+        for a, b in parents:
+            child = cross(population[a], population[b], rng)
+            if rng.random() < 0.3:
+                child = mutate(child, rng)
+            children.append(child)
+        population = np.array(children)
+        objectives = np.array([tracked_evaluate(route, matrices, tracker) for route in population])
+        used += count
+        archive_routes, archive_values = archive(
+            np.concatenate((archive_routes, population)),
+            np.concatenate((archive_values, objectives)))
+    return archive_routes, archive_values
+
+
 def anneal(matrices, budget, rng, adaptive=False, tracker=None):
     """Run weighted-sum or random-weight simulated annealing."""
     scale = matrices.shape[1] * matrices.max(axis=(1, 2))
@@ -343,12 +389,14 @@ def run_experiment(args, out, run_stream):
     rows = []
     all_runs = []
     route_runs = []
-    methods = {'weighted_sa': anneal, 'nsga2': nsga, 'random_weight_sa': lambda matrices, b, r, tracker=None: anneal(matrices, b, r, True, tracker), 'mosa': mosa}
+    methods = {'weighted_sa': anneal, 'nsga2': nsga, 'random_weight_sa': lambda matrices, b, r, tracker=None: anneal(matrices, b, r, True, tracker), 'mosa': mosa, 'nsga': original_nsga}
     histories = []
-    streams = iter(run_stream.spawn(args.runs * len(methods)))
+    streams = run_stream.spawn(args.runs * 4)
+    nsga_streams = run_stream.spawn(args.runs)
     for run in range(args.runs):
-        for name, algorithm in methods.items():
-            run_seed = int(next(streams).generate_state(1, dtype=np.uint64)[0])
+        for method_index, (name, algorithm) in enumerate(methods.items()):
+            stream = nsga_streams[run] if name == "nsga" else streams[run * 4 + method_index]
+            run_seed = int(stream.generate_state(1, dtype=np.uint64)[0])
             tracker = ConvergenceTracker(args.budget, args.checkpoints)
             start = time.perf_counter()
             routes, objectives = algorithm(matrices, args.budget, np.random.default_rng(run_seed), tracker=tracker)
@@ -412,7 +460,7 @@ def save_visualizations(out, coordinates, matrices, rows, exact_rows, all_runs, 
     """Create report-ready figures without additional objective evaluations."""
     names = list(dict.fromkeys(row['method'] for row in rows))
     labels = {'weighted_sa': 'Weighted-sum SA', 'nsga2': 'NSGA-II',
-              'random_weight_sa': 'Random-weight SA', 'mosa': 'MOSA'}
+              'random_weight_sa': 'Random-weight SA', 'mosa': 'MOSA', 'nsga': 'NSGA'}
 
     def finish(fig, filename):
         fig.tight_layout()
@@ -420,7 +468,7 @@ def save_visualizations(out, coordinates, matrices, rows, exact_rows, all_runs, 
         plt.close(fig)
 
     def metric_plot(data, key, filename, title, ylabel, multiplier=1):
-        fig, ax = plt.subplots(figsize=(7, 4))
+        fig, ax = plt.subplots(figsize=(max(7, 1.8 * len(names)), 4))
         for i, name in enumerate(names):
             values = np.array([row[key] for row in data if row['method'] == name]) * multiplier
             ax.bar(i, values.mean(), yerr=values.std(ddof=1) if len(values) > 1 else 0,
@@ -437,7 +485,7 @@ def save_visualizations(out, coordinates, matrices, rows, exact_rows, all_runs, 
                                ('front_size', 'Nondominated objective vectors per run', 'Count')]:
         metric_plot(rows, key, ('runtime' if key == 'seconds' else key) + '.png', title, ylabel)
 
-    fig, axes = plt.subplots(1, len(names), figsize=(12, 4), sharex=True, sharey=True)
+    fig, axes = plt.subplots(1, len(names), figsize=(3.2 * len(names), 4), sharex=True, sharey=True)
     for ax, name in zip(axes, names):
         values = np.concatenate([v for _, method, v in all_runs if method == name]) * scale
         ax.scatter(*values.T, s=12, alpha=.6, label='Run archives')
@@ -473,7 +521,7 @@ def save_visualizations(out, coordinates, matrices, rows, exact_rows, all_runs, 
 
     for mode, title in [('best_distance', 'Shortest archived routes'), ('best_risk', 'Lowest-risk archived routes'),
                         ('balanced', 'Equal-weight normalized compromise routes')]:
-        fig, axes = plt.subplots(1, len(names), figsize=(13, 4), sharex=True, sharey=True)
+        fig, axes = plt.subplots(1, len(names), figsize=(3.5 * len(names), 4), sharex=True, sharey=True)
         fig.suptitle(title)
         for ax, name in zip(axes, names):
             routes = np.concatenate([r for method, r, v in route_runs if method == name])
