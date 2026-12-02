@@ -61,7 +61,7 @@ class ValidationTests(unittest.TestCase):
     def test_budgets_and_quality(self):
         _, exact, _ = main.exact_pareto(self.m)
         reference = np.array([1000, 10])
-        for algorithm in (main.nsga, main.anneal, lambda m,b,r: main.anneal(m,b,r,True)):
+        for algorithm in (main.mosa, main.nsga, main.anneal, lambda m,b,r: main.anneal(m,b,r,True)):
             for budget in (2, 83, 200):
                 with patch('main.evaluate', wraps=main.evaluate) as evaluate:
                     routes, values = algorithm(self.m, budget, np.random.default_rng(42))
@@ -70,6 +70,18 @@ class ValidationTests(unittest.TestCase):
                 for route, value in zip(routes, values):
                     np.testing.assert_array_equal(np.sort(route), np.arange(6))
                     np.testing.assert_array_equal(main.evaluate(route,self.m), value)
+
+    def test_convergence(self):
+        for algorithm in (main.nsga, main.anneal, main.mosa,
+                          lambda m,b,r,tracker=None: main.anneal(m,b,r,True,tracker)):
+            tracker = main.ConvergenceTracker(83, 12)
+            routes, values = algorithm(self.m, 83, np.random.default_rng(42), tracker=tracker)
+            self.assertEqual(tracker.count, 83)
+            self.assertEqual(len(tracker.snapshots), 12)
+            self.assertEqual(tracker.snapshots[-1][0], 83)
+            np.testing.assert_array_equal(tracker.snapshots[-1][1], values)
+            areas = [main.hv(v, np.array([1000, 10])) for _, v in tracker.snapshots]
+            self.assertTrue((np.diff(areas) >= -1e-9).all())
 
 
 if __name__ == '__main__':

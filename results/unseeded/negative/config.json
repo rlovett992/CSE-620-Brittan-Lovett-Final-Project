@@ -1,0 +1,13 @@
+{
+    "cities": 50,
+    "budget": 10000,
+    "runs": 10,
+    "seed": 2610257486307270190,
+    "instance_seed": 9998087600119612800,
+    "out": "results",
+    "exact": false,
+    "exact_limit": 10,
+    "risk_model": "negative",
+    "checkpoints": 101,
+    "run_type": "unseeded"
+}

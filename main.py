@@ -119,12 +119,19 @@ def recovery_rate(objectives, target):
 
 # Optimization algorithms
 
-def nsga(matrices, budget, rng, population_size=80):
+def tracked_evaluate(route, matrices, tracker):
+    objective = evaluate(route, matrices)
+    if tracker is not None:
+        tracker.record(objective)
+    return objective
+
+
+def nsga(matrices, budget, rng, population_size=80, tracker=None):
     """Run NSGA-II within the objective evaluation budget."""
     city_count = matrices.shape[1]
     population_size = min(population_size, budget)
     population = np.array([rng.permutation(city_count) for _ in range(population_size)])
-    objectives = np.array([evaluate(candidate, matrices) for candidate in population])
+    objectives = np.array([tracked_evaluate(candidate, matrices, tracker) for candidate in population])
     archive_routes, archive_objectives = archive(population, objectives)
     used = population_size
     while used < budget:
@@ -144,7 +151,7 @@ def nsga(matrices, budget, rng, population_size=80):
                 candidate = mutate(candidate, rng)
             offspring.append(candidate)
         offspring = np.array(offspring)
-        offspring_objectives = np.array([evaluate(candidate, matrices) for candidate in offspring])
+        offspring_objectives = np.array([tracked_evaluate(candidate, matrices, tracker) for candidate in offspring])
         used += len(offspring)
         archive_routes, archive_objectives = archive(np.concatenate([archive_routes, offspring]), np.concatenate([archive_objectives, offspring_objectives]))
         population = np.concatenate([population, offspring])
@@ -157,7 +164,7 @@ def nsga(matrices, budget, rng, population_size=80):
         population, objectives = (population[keep], objectives[keep])
     return (archive_routes, archive_objectives)
 
-def anneal(matrices, budget, rng, adaptive=False):
+def anneal(matrices, budget, rng, adaptive=False, tracker=None):
     """Run weighted-sum or random-weight simulated annealing."""
     scale = matrices.shape[1] * matrices.max(axis=(1, 2))
     scale = np.maximum(scale, 1e-12)
@@ -167,12 +174,12 @@ def anneal(matrices, budget, rng, adaptive=False):
     for i, fixed_weight in enumerate(weights):
         steps = budget // len(weights) + (i < budget % len(weights))
         route = rng.permutation(matrices.shape[1])
-        current_objectives = evaluate(route, matrices)
+        current_objectives = tracked_evaluate(route, matrices, tracker)
         routes.append(route)
         objectives.append(current_objectives)
         for j in range(1, steps):
             candidate = mutate(route, rng)
-            candidate_objectives = evaluate(candidate, matrices)
+            candidate_objectives = tracked_evaluate(candidate, matrices, tracker)
             routes.append(candidate)
             objectives.append(candidate_objectives)
             weight = rng.random() if adaptive else fixed_weight
@@ -181,6 +188,56 @@ def anneal(matrices, budget, rng, adaptive=False):
             if delta <= 0 or rng.random() < np.exp(-delta / temperature):
                 route, current_objectives = (candidate, candidate_objectives)
     return archive(np.array(routes), np.array(objectives))
+
+def mosa(matrices, budget, rng, initial_temperature=0.05,
+         final_temperature=0.00005, restart_probability=0.05, tracker=None):
+    """Dominance-based MOSA variant with an external nondominated archive."""
+    scale = np.maximum(matrices.shape[1] * matrices.max(axis=(1, 2)), 1e-12)
+    route = rng.permutation(matrices.shape[1])
+    current = tracked_evaluate(route, matrices, tracker)
+    routes, values = route[None, :], current[None, :]
+    for step in range(1, budget):
+        if rng.random() < restart_probability:
+            # Favor sparsely populated portions of the archive.
+            distances = crowd(values)
+            a, b = rng.integers(len(routes), size=2)
+            index = a if distances[a] >= distances[b] else b
+            route, current = routes[index], values[index]
+        if rng.random() < 0.5:
+            candidate = mutate(route, rng)
+        else:
+            candidate = route.copy()
+            a, b = rng.choice(len(route), 2, replace=False)
+            candidate[a], candidate[b] = candidate[b], candidate[a]
+        objective = tracked_evaluate(candidate, matrices, tracker)
+        # Accept improvements and incomparable moves; penalize dominated moves.
+        delta = (objective - current) / scale
+        temperature = initial_temperature * (final_temperature / initial_temperature) ** (step / max(1, budget - 1))
+        if not ((delta >= 0).all() and (delta > 0).any()) or rng.random() < np.exp(-delta.sum() / temperature):
+            route, current = candidate, objective
+        routes, values = archive(np.concatenate((routes, candidate[None, :])),
+                                 np.concatenate((values, objective[None, :])))
+    return routes, values
+
+
+class ConvergenceTracker:
+    """Record all evaluated candidates at common evaluation checkpoints."""
+    def __init__(self, budget, checkpoints):
+        self.checkpoints = set(np.linspace(1, budget, min(budget, checkpoints), dtype=int))
+        self.pending = []
+        self.snapshots = []
+        self.values = np.empty((0, 2))
+        self.count = 0
+
+    def record(self, objective):
+        self.count += 1
+        self.pending.append(objective.copy())
+        if self.count in self.checkpoints:
+            values = np.concatenate((self.values, np.array(self.pending)))
+            _, self.values = archive(np.arange(len(values)), values)
+            self.snapshots.append((self.count, self.values.copy()))
+            self.pending.clear()
+
 
 # Performance metrics
 
@@ -233,7 +290,10 @@ def main():
     parser.add_argument('--exact', action='store_true')
     parser.add_argument('--exact-limit', type=int, default=10)
     parser.add_argument('--risk-model', choices=['independent', 'positive', 'negative'], default='independent')
+    parser.add_argument('--checkpoints', type=int, default=51)
     args = parser.parse_args()
+    if args.checkpoints < 2:
+        parser.error('Require at least two convergence checkpoints')
     if args.cities < 3 or args.budget < 2 or args.runs < 1:
         parser.error("Require at least 3 cities, 2 evaluations and 1 run")
     if args.exact and args.cities > args.exact_limit:
@@ -283,13 +343,16 @@ def run_experiment(args, out, run_stream):
     rows = []
     all_runs = []
     route_runs = []
-    methods = {'weighted_sa': anneal, 'nsga2': nsga, 'random_weight_sa': lambda matrices, b, r: anneal(matrices, b, r, True)}
+    methods = {'weighted_sa': anneal, 'nsga2': nsga, 'random_weight_sa': lambda matrices, b, r, tracker=None: anneal(matrices, b, r, True, tracker), 'mosa': mosa}
+    histories = []
     streams = iter(run_stream.spawn(args.runs * len(methods)))
     for run in range(args.runs):
         for name, algorithm in methods.items():
             run_seed = int(next(streams).generate_state(1, dtype=np.uint64)[0])
+            tracker = ConvergenceTracker(args.budget, args.checkpoints)
             start = time.perf_counter()
-            routes, objectives = algorithm(matrices, args.budget, np.random.default_rng(run_seed))
+            routes, objectives = algorithm(matrices, args.budget, np.random.default_rng(run_seed), tracker=tracker)
+            histories.append((run, name, tracker.snapshots))
             elapsed = time.perf_counter() - start
             all_runs.append((run, name, objectives / scale))
             route_runs.append((name, routes, objectives))
@@ -343,12 +406,13 @@ def run_experiment(args, out, run_stream):
     plt.savefig(out / 'pareto.png', dpi=180)
     plt.close()
     save_visualizations(out, coordinates, matrices, rows, exact_rows, all_runs, route_runs, scale, target, args.exact)
+    save_convergence(out, histories, scale, reference, target, args.exact)
 
 def save_visualizations(out, coordinates, matrices, rows, exact_rows, all_runs, route_runs, scale, target, exact):
     """Create report-ready figures without additional objective evaluations."""
     names = list(dict.fromkeys(row['method'] for row in rows))
     labels = {'weighted_sa': 'Weighted-sum SA', 'nsga2': 'NSGA-II',
-              'random_weight_sa': 'Random-weight SA'}
+              'random_weight_sa': 'Random-weight SA', 'mosa': 'MOSA'}
 
     def finish(fig, filename):
         fig.tight_layout()
@@ -435,6 +499,44 @@ def save_visualizations(out, coordinates, matrices, rows, exact_rows, all_runs, 
             ax.set_xticks(range(len(names)), [labels[n] for n in names], rotation=15)
             ax.set(title=title, ylabel='Absolute gap from optimum')
         finish(fig, 'optimality_gaps.png')
+
+
+def save_convergence(out, histories, scale, reference, target, exact):
+    """Export checkpoint metrics using the same final reference for every run."""
+    rows = []
+    for run, name, snapshots in histories:
+        for evaluations, values in snapshots:
+            normalized = values / scale
+            rows.append(dict(run=run, method=name, evaluations=evaluations,
+                             hypervolume=hv(normalized, reference),
+                             igd_plus=igd_plus(normalized, target),
+                             best_distance=values[:, 0].min(), best_risk=values[:, 1].min(),
+                             front_size=len(values), igd_reference='exact' if exact else 'pooled'))
+    with (out / 'convergence.csv').open('w', newline='') as file:
+        writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    names = list(dict.fromkeys(row['method'] for row in rows))
+    for key, filename, label in [('hypervolume', 'hypervolume', 'Normalized hypervolume'),
+                                 ('igd_plus', 'igd_plus', 'Normalized IGD+'),
+                                 ('best_distance', 'distance', 'Best distance'),
+                                 ('best_risk', 'risk', 'Best risk'),
+                                 ('front_size', 'front_size', 'Archive size')]:
+        fig, ax = plt.subplots(figsize=(8, 5))
+        for name in names:
+            selected = [row for row in rows if row['method'] == name]
+            x = sorted({row['evaluations'] for row in selected})
+            values = np.array([[row[key] for row in selected if row['evaluations'] == step] for step in x])
+            mean = values.mean(axis=1)
+            line, = ax.plot(x, mean, label=name)
+            if values.shape[1] > 1:
+                sd = values.std(axis=1, ddof=1)
+                ax.fill_between(x, mean - sd, mean + sd, alpha=.15, color=line.get_color())
+        ax.set(xlabel='Objective evaluations', ylabel=label, title=f'{label} convergence')
+        ax.legend()
+        fig.tight_layout()
+        fig.savefig(out / f'{filename}_convergence.png', dpi=180)
+        plt.close(fig)
 
 
 if __name__ == '__main__':
