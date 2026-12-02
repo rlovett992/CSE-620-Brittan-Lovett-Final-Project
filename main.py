@@ -1,4 +1,6 @@
 import argparse
+import itertools
+import math
 import csv
 import json
 import secrets
@@ -10,19 +12,23 @@ import matplotlib.pyplot as plt
 
 # Problem generation and evaluation
 
-def instance(city_count, seed):
+def instance(city_count, seed, risk_model="independent"):
     """Generate symmetric distance and risk matrices."""
     rng = np.random.default_rng(seed)
     coordinates = rng.uniform(0, 100, (city_count, 2))
     distances = np.linalg.norm(coordinates[:, None] - coordinates[None, :], axis=2)
     risks = rng.uniform(0, 1, (city_count, city_count))
     risks = (risks + risks.T) / 2
+    if risk_model != "independent":
+        normalized = distances / max(distances.max(), 1e-12)
+        signal = normalized if risk_model == "positive" else 1 - normalized
+        risks = 0.8 * signal + 0.2 * risks
     np.fill_diagonal(risks, 0)
     return (coordinates, np.stack([distances, risks]))
 
 def evaluate(route, matrices):
     """Evaluate both objectives for a closed tour."""
-    return matrices[:, route, np.roll(route, -1)].sum(axis=1)
+    return np.sort(matrices[:, route, np.roll(route, -1)], axis=1).sum(axis=1)
 
 # Pareto utilities and genetic operators
 
@@ -73,11 +79,43 @@ def cross(parent_a, parent_b, rng):
 
 def archive(routes, objectives):
     """Keep unique nondominated objective vectors and their routes."""
-    _, indices = np.unique(objectives, axis=0, return_index=True)
-    routes = routes[indices]
-    objectives = objectives[indices]
-    keep = fronts(objectives)[0]
-    return (routes[keep], objectives[keep])
+    # Sort by distance, then risk; retain strictly improving risk values.
+    order = np.lexsort((objectives[:, 1], objectives[:, 0]))
+    ordered = objectives[order]
+    previous = np.r_[np.inf, np.minimum.accumulate(ordered[:, 1])[:-1]]
+    keep = order[ordered[:, 1] < previous]
+    return routes[keep], objectives[keep]
+
+
+def exact_pareto(matrices, batch_size=8192):
+    """Enumerate symmetric tours in bounded batches, fixing city zero."""
+    n = matrices.shape[1]
+    if not np.array_equal(matrices, matrices.transpose(0, 2, 1)):
+        raise ValueError("Exact solver requires symmetric matrices")
+    tours = ((0, *tail) for tail in itertools.permutations(range(1, n))
+             if tail[0] < tail[-1])
+    routes = np.empty((0, n), dtype=int)
+    objectives = np.empty((0, 2))
+    count = 0
+    while batch := list(itertools.islice(tours, batch_size)):
+        candidates = np.array(batch)
+        values = np.sort(matrices[:, candidates, np.roll(candidates, -1, axis=1)], axis=2).sum(axis=2).T
+        routes, objectives = archive(np.concatenate((routes, candidates)),
+                                     np.concatenate((objectives, values)))
+        count += len(batch)
+    return routes, objectives, count
+
+
+def igd_plus(objectives, target):
+    """Mean distance from reference points to their closest approximation."""
+    return float(np.mean([np.linalg.norm(np.maximum(objectives - point, 0), axis=1).min()
+                          for point in target]))
+
+
+def recovery_rate(objectives, target):
+    """Fraction of exact objective vectors recovered, with numeric tolerance."""
+    return float(np.mean([np.isclose(objectives, point, rtol=1e-10, atol=1e-12).all(axis=1).any()
+                          for point in target]))
 
 # Optimization algorithms
 
@@ -192,8 +230,14 @@ def main():
     parser.add_argument('--seed', type=int, default=None)
     parser.add_argument('--instance-seed', type=int, default=None)
     parser.add_argument('--out', default='results')
+    parser.add_argument('--exact', action='store_true')
+    parser.add_argument('--exact-limit', type=int, default=10)
+    parser.add_argument('--risk-model', choices=['independent', 'positive', 'negative'], default='independent')
     args = parser.parse_args()
-    assert args.cities >= 3 and args.budget >= 2 and (args.runs >= 1)
+    if args.cities < 3 or args.budget < 2 or args.runs < 1:
+        parser.error("Require at least 3 cities, 2 evaluations and 1 run")
+    if args.exact and args.cities > args.exact_limit:
+        parser.error("Exact enumeration exceeds --exact-limit; increase explicitly if desired")
     if any((x is not None and x < 0 for x in (args.seed, args.instance_seed))):
         parser.error('Seeds must be nonnegative integers')
     args.run_type = 'seeded' if args.seed is not None or args.instance_seed is not None else 'unseeded'
@@ -227,7 +271,7 @@ def main():
 
 def run_experiment(args, out, run_stream):
     """Run all algorithms, calculate metrics, and save plots."""
-    coordinates, matrices = instance(args.cities, args.instance_seed)
+    coordinates, matrices = instance(args.cities, args.instance_seed, args.risk_model)
     save_instance(out, coordinates, matrices, args)
     scale = np.maximum(args.cities * matrices.max(axis=(1, 2)), 1e-12)
     reference = np.array([1.1, 1.1])
@@ -246,9 +290,35 @@ def run_experiment(args, out, run_stream):
             rows.append(dict(run=run, method=name, run_seed=run_seed, evaluations=args.budget, seconds=elapsed, hypervolume=hv(objectives / scale, reference), front_size=len(objectives)))
     pooled = np.concatenate([objectives for _, _, objectives in all_runs])
     pooled = np.unique(pooled, axis=0)
-    target = pooled[fronts(pooled)[0]]
+    _, target = archive(np.arange(len(pooled)), pooled)
+    exact_rows = []
+    if args.exact:
+        start = time.perf_counter()
+        exact_routes, exact_values, count = exact_pareto(matrices)
+        exact_seconds = time.perf_counter() - start
+        assert count == math.factorial(args.cities - 1) // 2
+        target = exact_values / scale
+        exact_hv = hv(target, reference)
+        save_routes(out / 'exact_pareto.csv', exact_routes, exact_values)
+        (out / 'exact_summary.json').write_text(json.dumps(dict(tours=count, seconds=exact_seconds, hypervolume=exact_hv), indent=4))
+        plt.scatter(*exact_values.T, label='Exact Pareto front', marker='x', c='black', s=40)
+    upper = np.triu_indices(args.cities, 1)
+    correlation = np.corrcoef(matrices[0][upper], matrices[1][upper])[0, 1]
+    (out / 'instance_summary.json').write_text(json.dumps(dict(edge_correlation=float(correlation), reference=reference.tolist(), objective_scale=scale.tolist()), indent=4))
     for row, (_, _, objectives) in zip(rows, all_runs):
-        row['igd_plus'] = np.sqrt((np.maximum(objectives[None, :, :] - target[:, None, :], 0) ** 2).sum(2)).min(1).mean()
+        row['igd_plus'] = igd_plus(objectives, target)
+        row['igd_reference'] = 'exact' if args.exact else 'pooled'
+        if args.exact:
+            gaps = (objectives.min(axis=0) - target.min(axis=0)) * scale
+            exact_rows.append(dict(run=row['run'], method=row['method'],
+                                   hypervolume_ratio=row['hypervolume'] / exact_hv,
+                                   recovery_rate=recovery_rate(objectives, target),
+                                   igd_plus=row['igd_plus'], distance_gap=gaps[0], risk_gap=gaps[1]))
+    if exact_rows:
+        with (out / 'exact_comparison.csv').open('w', newline='') as file:
+            writer = csv.DictWriter(file, fieldnames=list(exact_rows[0]))
+            writer.writeheader()
+            writer.writerows(exact_rows)
     with open(out / 'metrics.csv', 'w', newline='') as file:
         writer = csv.DictWriter(file, fieldnames=list(rows[0]))
         writer.writeheader()
@@ -256,7 +326,8 @@ def run_experiment(args, out, run_stream):
     for name in methods:
         objectives = np.concatenate([objectives for _, method, objectives in all_runs if method == name])
         objectives = np.unique(objectives, axis=0)
-        objectives = objectives[fronts(objectives)[0]] * scale
+        _, objectives = archive(np.arange(len(objectives)), objectives)
+        objectives = objectives * scale
         plt.scatter(objectives[:, 0], objectives[:, 1], label=name, s=15)
     plt.xlabel('Distance')
     plt.ylabel('Risk (additive score)')
