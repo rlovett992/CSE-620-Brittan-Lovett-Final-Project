@@ -1,0 +1,16 @@
+run,method,hypervolume_ratio,recovery_rate,igd_plus,distance_gap,risk_gap
+0,weighted_sa,1.0,1.0,0.0,0.0,0.0
+0,nsga2,1.0,1.0,0.0,0.0,0.0
+0,random_weight_sa,1.0,1.0,0.0,0.0,0.0
+0,mosa,1.0,1.0,0.0,0.0,0.0
+0,nsga,1.0,1.0,0.0,0.0,0.0
+1,weighted_sa,1.0,1.0,0.0,0.0,0.0
+1,nsga2,1.0,1.0,0.0,0.0,0.0
+1,random_weight_sa,1.0,1.0,0.0,0.0,0.0
+1,mosa,1.0,1.0,0.0,0.0,0.0
+1,nsga,1.0,1.0,0.0,0.0,0.0
+2,weighted_sa,1.0,1.0,0.0,0.0,0.0
+2,nsga2,1.0,1.0,0.0,0.0,0.0
+2,random_weight_sa,1.0,1.0,0.0,0.0,0.0
+2,mosa,1.0,1.0,0.0,0.0,0.0
+2,nsga,1.0,1.0,0.0,0.0,0.0

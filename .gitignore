@@ -1,7 +1,3 @@
-# Generated experiment results
-results/
-test_results/
-
 # Python cache
 __pycache__/
 *.pyc

@@ -1,0 +1,24 @@
+{
+  "seed": 2026,
+  "arguments": {
+    "cities": [
+      6
+    ],
+    "budgets": [
+      80
+    ],
+    "risk_models": [
+      "independent",
+      "positive",
+      "negative"
+    ],
+    "instances": 2,
+    "runs": 2,
+    "workers": 12,
+    "seed": 2026,
+    "exact_small": true,
+    "out": "test_results\\pilot",
+    "settings": null
+  },
+  "settings": {}
+}
