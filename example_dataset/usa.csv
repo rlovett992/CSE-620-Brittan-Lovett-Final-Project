@@ -1,0 +1,31 @@
+city_id,latitude,longitude,risk_score
+Seattle,47.6062,-122.3321,42
+Portland,45.5152,-122.6784,38
+San Francisco,37.7749,-122.4194,58
+Los Angeles,34.0522,-118.2437,76
+San Diego,32.7157,-117.1611,54
+Las Vegas,36.1699,-115.1398,62
+Phoenix,33.4484,-112.074,57
+Salt Lake City,40.7608,-111.891,34
+Denver,39.7392,-104.9903,39
+Albuquerque,35.0844,-106.6504,43
+Dallas,32.7767,-96.797,67
+Houston,29.7604,-95.3698,72
+Austin,30.2672,-97.7431,51
+Oklahoma City,35.4676,-97.5164,36
+Kansas City,39.0997,-94.5786,41
+Minneapolis,44.9778,-93.265,35
+Chicago,41.8781,-87.6298,69
+St Louis,38.627,-90.1994,56
+Nashville,36.1627,-86.7816,48
+New Orleans,29.9511,-90.0715,64
+Atlanta,33.749,-84.388,61
+Miami,25.7617,-80.1918,73
+Tampa,27.9506,-82.4572,49
+Charlotte,35.2271,-80.8431,44
+Washington DC,38.9072,-77.0369,66
+Philadelphia,39.9526,-75.1652,68
+New York,40.7128,-74.006,78
+Boston,42.3601,-71.0589,52
+Pittsburgh,40.4406,-79.9959,45
+Louisville,38.2527,-85.7585,40

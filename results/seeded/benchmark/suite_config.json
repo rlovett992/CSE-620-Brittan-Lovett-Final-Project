@@ -1,0 +1,28 @@
+{
+  "seed": 2026,
+  "arguments": {
+    "cities": [
+      10,
+      25,
+      50,
+      100
+    ],
+    "budgets": [
+      5000,
+      10000
+    ],
+    "risk_models": [
+      "independent",
+      "positive",
+      "negative"
+    ],
+    "instances": 10,
+    "runs": 10,
+    "workers": 16,
+    "seed": 2026,
+    "exact_small": true,
+    "out": "results",
+    "settings": null
+  },
+  "settings": {}
+}
