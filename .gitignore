@@ -13,3 +13,8 @@ venv/
 
 # Temporary files
 *.tmp
+temp
+
+# LaTex stuff
+*.gz
+*.synctex.gz

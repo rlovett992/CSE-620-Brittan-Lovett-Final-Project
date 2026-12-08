@@ -1,31 +1,21 @@
 city_id,source_id
-0,Seattle
-1,Portland
-2,San Francisco
-3,Los Angeles
-4,San Diego
-5,Las Vegas
-6,Phoenix
-7,Salt Lake City
-8,Denver
-9,Albuquerque
-10,Dallas
-11,Houston
-12,Austin
-13,Oklahoma City
-14,Kansas City
-15,Minneapolis
-16,Chicago
-17,St Louis
-18,Nashville
-19,New Orleans
-20,Atlanta
-21,Miami
-22,Tampa
-23,Charlotte
-24,Washington DC
-25,Philadelphia
-26,New York
-27,Boston
-28,Pittsburgh
-29,Louisville
+0,Atlanta
+1,Los Angeles
+2,Seattle
+3,Charlotte
+4,Denver
+5,Salt Lake City
+6,Washington DC
+7,San Diego
+8,Pittsburgh
+9,St Louis
+10,San Francisco
+11,Nashville
+12,Oklahoma City
+13,Portland
+14,Boston
+15,Chicago
+16,Miami
+17,Louisville
+18,Philadelphia
+19,Albuquerque

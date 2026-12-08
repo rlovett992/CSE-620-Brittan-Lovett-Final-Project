@@ -13,6 +13,8 @@ from __future__ import annotations
 import argparse
 import csv
 import math
+import random
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -67,38 +69,104 @@ def write_matrix(path, names, matrix):
             writer.writerow([name, *[f"{v:.6f}" for v in values]])
 
 
-def build_dataset(cities, destination, road_factor):
+def build_dataset(cities, destination, road_factor, n=None, seed=42):
+    """
+    Build a dataset using n randomly selected cities.
+
+    Args:
+        cities: List of (name, latitude, longitude, risk_score) tuples.
+        destination: Directory where generated files are saved.
+        road_factor: Multiplier applied to Haversine distances.
+        n: Number of cities to select. None means use all cities.
+        seed: Random seed for reproducible city selection.
+    """
+    import random
+
+    if n is not None and not 3 <= n <= len(cities):
+        raise ValueError(
+            f"n must be between 3 and {len(cities)}, got {n}"
+        )
+
+    # Select cities reproducibly.
+    if n is not None:
+        rng = random.Random(seed)
+        cities = rng.sample(cities, n)
+    else:
+        cities = list(cities)
+
     destination.mkdir(parents=True, exist_ok=True)
     names = [c[0] for c in cities]
+    size = len(cities)
 
-    with (destination / "coordinates.csv").open("w", newline="", encoding="utf-8") as f:
+    print(f"Generating dataset with {size} cities:")
+    print(", ".join(names))
+
+    # Write coordinates.
+    with (destination / "coordinates.csv").open(
+        "w", newline="", encoding="utf-8"
+    ) as f:
         writer = csv.writer(f)
         writer.writerow(["city_id", "latitude", "longitude"])
         for name, lat, lon, _risk in cities:
             writer.writerow([name, lat, lon])
 
-    n = len(cities)
-    distances = [[0.0] * n for _ in range(n)]
-    risks = [[0.0] * n for _ in range(n)]
+    # Generate distance and risk matrices.
+    distances = [[0.0] * size for _ in range(size)]
+    risks = [[0.0] * size for _ in range(size)]
 
-    for i in range(n):
-        for j in range(i + 1, n):
-            _, lat1, lon1, risk1 = cities[i]
-            _, lat2, lon2, risk2 = cities[j]
+    for i in range(size):
+        name_i, lat1, lon1, risk1 = cities[i]
 
-            # Haversine distance multiplied by a detour factor as a rough
-            # road-distance proxy. This is NOT a live routing-engine distance.
-            d = haversine_km(lat1, lon1, lat2, lon2) * road_factor
-            distances[i][j] = distances[j][i] = d
+        for j in range(i + 1, size):
+            name_j, lat2, lon2, risk2 = cities[j]
 
-            # Fixed additive edge-risk cost, derived only from the input CSV.
-            # The mean makes the edge cost symmetric and reproducible.
-            r = (risk1 + risk2) / 2.0
-            risks[i][j] = risks[j][i] = r
+            # Approximate road distance.
+            distance = (
+                haversine_km(lat1, lon1, lat2, lon2) * road_factor
+            )
+            distances[i][j] = distances[j][i] = distance
 
-    write_matrix(destination / "distance_matrix.csv", names, distances)
-    write_matrix(destination / "risk_matrix.csv", names, risks)
+            # Default edge risk based on endpoint city scores.
+            risk = (risk1 + risk2) / 2.0
+            risks[i][j] = risks[j][i] = risk
 
+    # If a synthetic edge-risk matrix exists, use its matching subset.
+    risk_source = (
+        ROOT / "example_dataset" / "usa_cities_edge_risk_matrix.csv"
+    )
+
+    if risk_source.exists():
+        with risk_source.open(
+            newline="", encoding="utf-8-sig"
+        ) as f:
+            reader = csv.DictReader(f)
+            risk_rows = {row["city_id"]: row for row in reader}
+
+        missing = [
+            name for name in names
+            if name not in risk_rows
+        ]
+        if missing:
+            raise ValueError(
+                f"Cities missing from edge-risk matrix: {missing}"
+            )
+
+        risks = [
+            [
+                0.0 if i == j else float(risk_rows[name_i][name_j])
+                for j, name_j in enumerate(names)
+            ]
+            for i, name_i in enumerate(names)
+        ]
+
+    write_matrix(
+        destination / "distance_matrix.csv", names, distances
+    )
+    write_matrix(
+        destination / "risk_matrix.csv", names, risks
+    )
+
+    return cities
 
 def main():
     parser = argparse.ArgumentParser(description="Run MOTSP algorithms on the USA dataset.")
@@ -119,10 +187,11 @@ def main():
         parser.error("--road-factor must be positive")
 
     cities = read_cities(SOURCE_CSV)
+
     if len(cities) < 3:
         parser.error("The dataset must contain at least three cities")
 
-    build_dataset(cities, GENERATED_DATASET, args.road_factor)
+    build_dataset(cities, GENERATED_DATASET, args.road_factor, n=20)
 
     command = [
         sys.executable, str(ROOT / "main.py"),

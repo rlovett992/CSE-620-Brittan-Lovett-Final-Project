@@ -1,0 +1,281 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+% The preceding line is only needed to identify funding in the first footnote. If that is unneeded, please comment it out.
+%Template version as of 6/27/2024
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{float}
+\usepackage{graphicx}
+\usepackage[colorlinks=true, urlcolor=blue]{hyperref}
+\usepackage{listings}
+\usepackage{multirow}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage[margin=0.8in]{geometry}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{subcaption}
+\usepackage{placeins}
+\usepackage{microtype}
+
+\graphicspath{{plots/}}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    urlcolor=blue,
+    citecolor=blue
+}
+
+\lstset{
+    language=Python,
+    basicstyle=\ttfamily\footnotesize,
+    keywordstyle=\color{blue},
+    commentstyle=\color{gray},
+    stringstyle=\color{red},
+    breaklines=true,
+    frame=single,
+    numbers=left,
+    numberstyle=\tiny,
+    showstringspaces=false
+}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\makeatletter
+\def\subsubsection{\@startsection{subsubsection}{3}{\z@}%
+  {1.5ex plus 1ex minus .2ex}%
+  {1ex plus .2ex}%
+  {\normalfont\normalsize}}
+\makeatother
+\pagestyle{plain}
+
+\begin{document}
+
+\title{
+    CSE 620 Final Project: Multi-Objective Traveling Salesman Problem\\[0.5em]
+    \Large Fall 2026\\[0.5em]
+    \large \href{https://github.com/rlovett992/CSE-620-Brittan-Lovett-Final-Project}{Project Repo}
+}
+
+\author{
+    \IEEEauthorblockN{John Brittian}
+    \and
+    \IEEEauthorblockN{Robert Lovett}
+}
+
+\maketitle
+
+\begin{abstract}
+This report documents perhaps the most creative and scientifically-grounded carrying out of a final project yet witnessed by UofL faculty.
+\end{abstract}
+
+\begin{IEEEkeywords}
+heuristics, genetic, algorithm, optimization, fun
+\end{IEEEkeywords}
+
+\section{Introduction}
+The Traveling Salesman Problem (TSP) asks for a minimum-cost tour that visits each city once and returns to its starting city. It is a classic combinatorial optimization problem because the number of possible tours grows factorially with the number of cities. Many practical routing problems, however, involve more than one criterion. A route may be short but costly under another measure, such as exposure to risk, inconvenience, or a second resource cost. In these scenarios, perhaps we would rather stray off the optimal distance path if that means greatly reducing risk.
+
+In this project, we consider the Multi-Objective Traveling Salesman Problem (MOTSP), where both distance and additive edge risk are minimized. The desired output is not necessarily one route, but a set of nondominated routes. A tour is nondominated when no other known tour is at least as good on both objectives and strictly better on at least one. The resulting Pareto approximation provides decision-makers with alternatives ranging from distance-oriented to risk-oriented solutions.
+
+The project compares five heuristic algorithms under a shared objective-evaluation budget and supports multiple synthetic relationships between distance and risk. Our main goal in this project is to examine the Pareto fronts of each dataset to see how well this problem can be solved by genetic algorithms. We will also get deeper insight to the nature of our chosen algorithms by comparing their performances on the same data.
+
+Three questions guide the analysis: (1) how do simulated-annealing and genetic-algorithm methods distribute solutions across the distance--risk trade-off; (2) how does the risk model change the shape and scale of the observed front; and (3) what conclusions can responsibly be drawn from visual comparisons alone? The third question is important: a scatter plot can reveal coverage and apparent dominance patterns, but it cannot by itself establish significance, reproducibility across seeds, or global optimality.
+
+\section{Related Work}
+Simulated annealing uses a temperature-controlled acceptance rule to occasionally accept worsening moves, which can help a search escape local minima \cite{Kirkpatrick1983}. For multi-objective problems, one approach is to optimize weighted combinations of objectives, although the selected weights can strongly affect which compromises are discovered. Varying weights across runs can explore more of the trade-off surface, but does not guarantee even coverage. Still, it is an interesting baseline to use varying weights to compare to other algorithms.
+
+Evolutionary approaches maintain a population of candidate solutions. Srinivas and Deb introduced nondominated sorting for multi-objective genetic algorithms \cite{SrinivasDeb1994}. NSGA-II later combined elitist selection with crowding distance to preserve good solutions while discouraging the population from collapsing into a narrow part of the front \cite{Deb2002}. These methods are commonly evaluated using more than one measure because convergence toward the Pareto front and diversity along it are related but distinct properties. Zitzler and Thiele discuss the importance of comparative evaluation for multi-objective evolutionary algorithms \cite{ZitzlerThiele1999}.
+
+Our implementation adapts these broad ideas to the MOTSP. There is a minor astericks here that, perhaps our implementation of these algorithms are unoptimal, and thus, we aren't testing the theoretical power of these algorithms, but rather the power of our ChatGPT to find the best implementation of each algorithm. To this we say, let our ChatGPT reign supreme.
+
+\section{Problem Formulation and Algorithms}
+\subsection{Two-objective tour cost}
+Let a tour be a cyclic ordering of the \(n\) cities, represented by permutation \(\pi\). Let \(d_{ij}\) be the distance from city \(i\) to city \(j\), and let \(r_{ij}\) be the associated nonnegative additive risk cost. The objectives are
+\begin{equation}
+D(\pi)=\sum_{k=1}^{n}d_{\pi_k,\pi_{k+1}},\qquad
+R(\pi)=\sum_{k=1}^{n}r_{\pi_k,\pi_{k+1}},
+\label{eq:objectives}
+\end{equation}
+where \(\pi_{n+1}=\pi_1\) closes the tour. The optimization goal is to minimize \((D(\pi),R(\pi))\). Risk is treated as an additive synthetic edge score in these experiments; it should not be interpreted as a calibrated probability of harm.
+
+The three synthetic models—negative, independent, and positive—describe different relationships between the edge distance and risk data. They are experimental conditions, not algorithm names. The relationship influences how strongly improving distance conflicts with improving risk and can change the scale and shape of the attainable objective-space trade-off. In a minimization problem, the most desirable region lies toward the lower-left of a plot, but a set of nondominated alternatives often extends along a descending curve: obtaining lower risk may require accepting a longer route.
+
+\subsection{Algorithms compared}
+The figures use the following legend labels:
+\begin{itemize}
+ \item \textbf{weighted\_sa}: weighted-sum simulated annealing, which minimizes a scalar combination of distance and risk for a chosen weighting.
+ \item \textbf{random\_weight\_sa}: simulated annealing with weights varied during exploration to sample different trade-offs.
+ \item \textbf{mosa}: multi-objective simulated annealing, which uses Pareto comparisons and an archive to retain nondominated candidates.
+ \item \textbf{nsga}: a nondominated-sorting genetic algorithm intended to preserve a population of alternatives.
+ \item \textbf{nsga2}: NSGA-II, using elitism and crowding-distance mechanisms to balance convergence and diversity.
+\end{itemize}
+Each method can discover a different subset of the objective space. The weighted-sum method may emphasize particular compromises, whereas archive- and population-based methods can maintain several alternatives simultaneously. However, the precise outcome also depends on implementation choices, random seeds, mutation and crossover settings, annealing schedules, and the evaluation budget.
+
+\subsection{How to read a Pareto plot}
+Each point represents a tour found by an algorithm; its horizontal coordinate is total distance and its vertical coordinate is additive risk. Because both objectives are minimized, a point is clearly inferior if another point lies at or below it in both dimensions and strictly below it in at least one. A good approximation should approach the lower-left boundary of attainable outcomes and cover a useful range of compromises. Points that are far to the right can still be valuable if they offer a substantial reduction in risk, while points clustered together may add little decision value if they are dominated or nearly duplicates.
+
+% \clearpage
+\section{Experimental Context and Evaluation}
+Our project consists of a reproducible pipeline with synthetic and real-life datasets, common objective-evaluation budgets, convergence tracking, exact enumeration for small instances, and statistical analysis. Its default configuration uses 30 cities, 4,000 objective evaluations per algorithm per run, three runs per algorithm, and a genetic-algorithm population size of 80. The broader benchmark design covers 10, 25, 50, and 100 cities, multiple budgets, all three synthetic risk models, multiple instances, and repeated runs. These settings describe the documented experiment design; they should not be confused with proof that every planned run completed.
+
+\begin{table}[H]
+\centering
+\caption{Selected configuration details documented by the project.}
+\label{tab:config}
+\small
+\begin{tabular}{p{0.52\columnwidth}p{0.34\columnwidth}}
+\toprule
+\textbf{Setting} & \textbf{Value}\\
+\midrule
+Algorithms compared & 5\\
+Default city count & 30\\
+Default evaluations per run & 4,000\\
+Default runs per algorithm & 3\\
+Default GA population & 80\\
+GA mutation / crossover & 0.3 / 1.0\\
+Risk conditions & Negative, independent, positive\\
+Benchmark sizes & 10, 25, 50, 100 cities\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The repository reports hypervolume (HV), inverted generational distance plus (IGD+), runtime, front size, best distance, and best risk. Hypervolume summarizes the objective-space region dominated by an approximation relative to a reference point; higher is generally better when the same normalization and reference point are used. IGD+ measures proximity to a reference front; lower is generally better. When an exact front is unavailable, a pooled nondominated set from observed runs can serve as an empirical reference, but it is not guaranteed to include every globally optimal trade-off.
+
+For a rigorous comparison, metrics should be aggregated across runs and instances, with variation reported. We also consider nonparametric statistical tests and corrected pairwise comparisons. The three figures supplied here are interpreted descriptively: they show where each algorithm's solutions fall, but do not contain confidence intervals, run identifiers, or statistical test results. Therefore, visual density or a single extreme point is not sufficient evidence that an algorithm is consistently superior.
+
+\section{Results: Negative Distance--Risk Relationship}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{report_plots/pareto_50_negative.png}
+\caption{Pareto plot for the 50-city negative relationship condition.}
+\label{fig:negative}
+\end{figure}
+The negative-condition plot spans approximately 500--1,900 in distance and 10.5--19 in additive risk. The observed points form a pronounced downward trend: solutions with shorter distance tend to have higher risk, while longer tours can achieve lower risk. This pattern makes the decision trade-off visible and means that selecting a single “best” route requires a preference about the relative importance of distance and risk.
+
+The five algorithms overlap substantially along the central descending band, indicating that each discovers solutions in similar broad regions. The blue weighted-SA points extend to the farthest-right, low-risk end of the plotted set, while orange NSGA-II points are prominent along much of the lower boundary. Green random-weight-SA and red MOSA points populate intermediate and some higher-risk regions; purple NSGA points also span a broad portion of the trend. While these are just visual observations for this singular run, the plots of other runs continue this pattern regardless of number of cities.
+
+The visible overlap suggests that comparisons should focus on the envelope of nondominated solutions rather than the number of points alone. For example, a dense cluster may reflect repeated discoveries of similar tours, not better coverage. Conversely, an extreme point can be important if it extends the available low-risk range, but its value should be checked against runtime, repeatability, and whether it is dominated by another solution. The plot alone does not establish whether the displayed points are the complete Pareto front or whether small apparent gaps are meaningful. We can say that, it appears that nsga2 slightly outperforms the others along the crease of the pareto curve.
+
+% \clearpage
+\section{Results: Independent Distance--Risk Relationship}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{report_plots/pareto_50_independent.png}
+\caption{Pareto plot for the 50-city independent relationship condition.}
+\label{fig:independent}
+\end{figure}
+The independent-condition plot covers a smaller distance range of roughly 480--1,280 and risk values of about 5.1--13.3. The points again show a general downward trend, but the distribution is more dispersed than the negative-condition figure: algorithms occupy several local bands and the distance at which a particular risk level appears varies across methods. This is consistent with a setting in which risk is not determined directly by edge length, so the optimizer can find routes whose risk differs meaningfully even at comparable distances.
+
+The orange NSGA-II and purple NSGA points reach relatively low-risk values in the mid-range of distances in the supplied plot. The blue weighted-SA series includes several of the largest-distance, low-risk observations, but also includes a high-risk point at a comparatively short distance. Red MOSA points trace a broad intermediate path, while green random-weight-SA points include several mid-distance solutions with higher risk than some alternatives nearby. These comparisons are descriptive; no algorithm dominates every region in the image.
+
+This figure emphasizes why a multi-objective output is useful. At a similar distance, multiple risk values can be observed, and at a similar risk, more than one distance is possible. A user who values short travel may prefer a point toward the left, whereas a user prioritizing risk may select a point lower in the chart. To decide whether one method has genuinely better coverage, the raw objective pairs should be filtered for dominance and compared using the same normalization, reference front, and evaluation budget. Summary metrics across repeated runs are needed to separate stable method differences from stochastic variation. Again, however, from a quick scan of plots of other runs, we consistently see nsga perform in the top-2, with nsga2 and mosa not far behind.
+
+% \clearpage
+\section{Results: Positive Distance--Risk Relationship}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{report_plots/pareto_50_positive.png}
+\caption{Pareto plot for the 50-city positive relationship condition.}
+\label{fig:positive}
+\end{figure}
+The positive-condition plot is much more compact, with distance values around 459--534 and additive risk around 5.0--5.8. Compared with the other two plots, both axes occupy a narrower numerical range. This difference in scale means that raw distances and risk values should not be compared directly across risk models without accounting for how each instance was generated. The visual relationship in this figure is also less densely sampled: fewer points are visible, and some methods contribute only a small number of observations.
+
+Purple NSGA and red MOSA points reach the lower-risk region near 5.0--5.2 at distances below approximately 485. Orange NSGA-II points appear in the low-to-middle distance range with risk around 5.4, while blue weighted-SA includes several points at larger distances and comparatively high risk. Green random-weight-SA includes a point near the upper-right edge of the visible cloud. In this condition, those high-distance/high-risk points appear less attractive under simultaneous minimization when lower-distance, lower-risk points are available; however, dominance should be confirmed from the underlying numerical pairs rather than inferred from approximate image coordinates.
+
+In the positive-correlation case, we expect this behavior, as we see
+\begin{align*}
+    r_{\pi_k,\pi_{k+1}} &= ad_{\pi_k,\pi_{k+1}}+b \\
+    \implies D(\pi) + R(\pi) &= (1+a)D(\pi) + bn \approx D(\pi)
+\end{align*}
+In other words, we might as well just run the singular-objective TSP (SOTSP). We can interpret these positive-correlation results as such.
+
+\section{Results: Metrics}
+
+\begin{table}[htbp]
+\centering
+\caption{Mean Benchmark Performance by City Count and Risk Model}
+\label{tab:benchmark_summary}
+\small
+\begin{tabular}{llrrrr}
+\toprule
+Cities & Risk & Hypervolume $\uparrow$ & IGD$^+$ $\downarrow$ & Front Size \\
+\midrule
+10  & Ind. & 0.6141 & 0.0004 & 17.9 \\
+10  & Neg. & 0.5089 & 0.0022 & 103.9 \\
+10  & Pos. & 0.6096 & 0.0000 & 2.0 \\
+\midrule
+25  & Ind. & 0.7364 & 0.0335 & 24.3 \\
+25  & Neg. & 0.5044 & 0.0219 & 114.0 \\
+25  & Pos. & 0.8050 & 0.0184 & 4.9 \\
+\midrule
+50  & Ind. & 0.7177 & 0.0480 & 22.0 \\
+50  & Neg. & 0.4819 & 0.0253 & 126.9 \\
+50  & Pos. & 0.8178 & 0.0686 & 3.4 \\
+\midrule
+100 & Ind. & 0.6529 & 0.0525 & 22.8 \\
+100 & Neg. & 0.4522 & 0.0220 & 142.9 \\
+100 & Pos. & 0.7722 & 0.1098 & 2.7 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Here we see a list of compiled metrics for each run in our dataset. We see that the negatively-correlated runs produce the worst metrics, and the largest Pareto front. This is expected, as the negative case is controlled to encourage maximum competition between our two objectives, and therefore should have a more competitive front.
+
+Other notable obervations is that, ignoring the smallest 10 city runs, metrics degrade almost uniformly across all other factors as the number of cities increases, however not by much. This demonstrates the feasibility of using these heuristics for larger problems where exact methods are too slow.
+
+\section{Results: USA}
+
+Besides artificial, synthetic datasets with arbitrarily chosen distance/risk associations, we've also run each of the 5 algorithms on a dataset mimicing the USA. Here, distances are Haversine, and risks were associated using our own rough guesses, partially motivated by real-world data. As such, we should expect the Pareto plot to be similar to the independent plot from before.
+
+% Pareto front
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.85\linewidth]{report_plots/pareto_usa.png}
+    \caption{Pareto front for the USA city dataset.}
+    \label{fig:pareto_usa}
+\end{figure}
+
+% Distance and risk matrices, stacked vertically
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.99\linewidth]{report_plots/usa_distance.png}
+
+    \vspace{0.5em}
+
+    \includegraphics[width=0.99\linewidth]{report_plots/usa_risk.png}
+    \caption{Distance and risk matrices for the USA city dataset. Top: best distance paths. Bottom: best risk paths.}
+    \label{fig:usa_distance_risk}
+\end{figure}
+
+The Pareto front here, as expected, looks similar to the negative correlation Pareto front, however it appears to be somewhere in between the negative and independent plots, qualitatively.
+
+\section{Discussion}
+Across our experiments and results, we see that the risk-model, whether a synthetic or a more realistic variety, greatly impacts the objective-space solutions and observed Pareto front. The negative condition exhibits a broad, nearly continuous descending band and a large range of distance and risk values. The independent condition has a more dispersed set of solutions, suggesting that distance alone is less informative about risk. The positive condition occupies a much narrower range and contains fewer visible points. Since the instances are generated under different relationships, these differences should be treated as condition-specific behavior rather than a universal property of the algorithms.
+
+A second observation is that the algorithm colors overlap in every plot. This is useful evidence that the methods can discover similar trade-off regions, but it also means that a single figure does not reveal a clear overall winner. We see that different algorithms perform differently on different datasets.
+
+The experiment design has several limitations. First, synthetic additive risk is a controlled proxy and is not equivalent to calibrated real-world risk. Second of all, our experimentation on real world datasets is quite limited, so it's hard to extrapolate the incite gained here beyond pure theory. Next, a more thorough analysis would include more metrics, comparisons to real Pareto fronts, and account better for statistical variation. Finally, we could also consider comparing our results to other methods besides genetic to see how they stack up.
+
+\section{Conclusion}
+This project compares five heuristic approaches to a two-objective traveling-salesman problem, preserving distance and additive risk as separate objectives. Our Pareto front plots give us valuable insight (incite) into the nature of the problem: different methods explore overlapping portions of the distance--risk trade-off, and the risk-generation condition changes the observed geometry and scale. The negative condition shows a broad trade-off band, the independent condition shows more dispersion, and the positive condition shows a compact set of outcomes.
+
+The supplied plots support descriptive analysis, not a statistically validated algorithmatic ranking. The next step is to run more sophisticated statistics over our runs to determine if we even can rank the 5 algorithms. Furhter work should also examine the risk model further - these synthetic designs are not very useful for practical applications, as risk/distance relationships are more complicated than the ones modeled. We could also consider a multiplicative or probabilitstic risk, rather than additive. Finally, a comparison with non-genetic algorithms would be interesting to see the advantages/disadvantages unique to these sorts of algorithms.
+
+\begin{thebibliography}{8}
+\bibitem{Kirkpatrick1983}
+S. Kirkpatrick, C. D. Gelatt, and M. P. Vecchi, ``Optimization by Simulated Annealing,'' \emph{Science}, vol. 220, no. 4598, pp. 671--680, 1983, doi: 10.1126/science.220.4598.671.
+\bibitem{SrinivasDeb1994}
+N. Srinivas and K. Deb, ``Multiobjective Optimization Using Nondominated Sorting in Genetic Algorithms,'' \emph{Evolutionary Computation}, vol. 2, no. 3, pp. 221--248, 1994, doi: 10.1162/evco.1994.2.3.221.
+\bibitem{Deb2002}
+K. Deb, A. Pratap, S. Agarwal, and T. Meyarivan, ``A Fast and Elitist Multiobjective Genetic Algorithm: NSGA-II,'' \emph{IEEE Transactions on Evolutionary Computation}, vol. 6, no. 2, pp. 182--197, 2002, doi: 10.1109/4235.996017.
+\bibitem{ZitzlerThiele1999}
+E. Zitzler and L. Thiele, ``Multiobjective Evolutionary Algorithms: A Comparative Case Study and the Strength Pareto Approach,'' \emph{IEEE Transactions on Evolutionary Computation}, vol. 3, no. 4, pp. 257--271, 1999, doi: 10.1109/4235.797969.
+\end{thebibliography}
+\end{document}

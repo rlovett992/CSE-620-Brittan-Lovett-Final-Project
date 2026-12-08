@@ -1,6 +1,6 @@
 {
     "dataset": "example_dataset\\usa_generated",
-    "cities": 30,
+    "cities": 20,
     "budget": 4000,
     "runs": 3,
     "seed": 42,
